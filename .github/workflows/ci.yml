@@ -24,6 +24,10 @@ jobs:
           cp -R "$APP" /tmp/AbsentMotion.app
           hdiutil detach "$(dirname "$APP")" -quiet || true
           echo "ABSENT_APP=/tmp/AbsentMotion.app" >> "$GITHUB_ENV"
+          RES=$(dirname "$(find /tmp/AbsentMotion.app -path '*effects/foreign.json' | head -1)")
+          RES=$(dirname "$RES")
+          echo "ABSENT_RES=$RES" >> "$GITHUB_ENV"
+          echo "resources: $RES"
           find /tmp/AbsentMotion.app -name '*.jar' | head -3
           javac -cp "$(find /tmp/AbsentMotion.app -name '*.jar' | tr '\n' ':')" -d src src/Export.java && echo compiled
       - name: Run segment checks

@@ -64,7 +64,7 @@ async function processJob(job) {
     walk3(app);
     const cp = ['src', ...jars].join(':');
     console.log('export start', job.quality, res, fps, 'jars', jars.length);
-    const { stdout, stderr } = await execFileP('java', [`-Dcompose.application.resources.dir=${path.join(app, 'Contents/Resources')}`, '-cp', cp, 'Export', amproj, outDir, String(res), String(fps)], { timeout: 50 * 60_000, maxBuffer: 64 * 1024 * 1024 }).catch(e => { console.log(e.stdout || ''); console.error(e.stderr || ''); throw e; });
+    const { stdout, stderr } = await execFileP('java', [`-Dcompose.application.resources.dir=${process.env.ABSENT_RES || path.join(app, 'Contents/Resources')}`, '-cp', cp, 'Export', amproj, outDir, String(res), String(fps)], { timeout: 50 * 60_000, maxBuffer: 64 * 1024 * 1024 }).catch(e => { console.log(e.stdout || ''); console.error(e.stderr || ''); throw e; });
     console.log(stdout.slice(-2000)); if (stderr) console.error(stderr.slice(-1000));
     const outs = fs.readdirSync(outDir).filter(f => f.endsWith('.mp4'));
     if (!outs.length) throw new Error('no output mp4');
