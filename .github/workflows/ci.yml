@@ -1,0 +1,35 @@
+name: CI
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: check mode
+        default: 'claim'
+jobs:
+  check:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Prepare exporter
+        run: |
+          brew install ffmpeg zip >/dev/null 2>&1 || true
+          curl -fsSL -o /tmp/absent.dmg https://github.com/Comett1225/AbsentMotion/releases/download/v5.6.3/AbsentMotion-5.6.3-macos-arm64.dmg
+          hdiutil attach /tmp/absent.dmg -nobrowse -quiet
+          APP=$(ls -d /Volumes/*/AbsentMotion.app | head -1)
+          cp -R "$APP" /tmp/AbsentMotion.app
+          hdiutil detach "$(dirname "$APP")" -quiet || true
+          echo "ABSENT_APP=/tmp/AbsentMotion.app" >> "$GITHUB_ENV"
+          find /tmp/AbsentMotion.app -name '*.jar' | head -3
+          javac -cp "$(find /tmp/AbsentMotion.app -name '*.jar' | tr '\n' ':')" -d src src/Export.java && echo compiled
+      - name: Run segment checks
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          QUEUE_URL: https://vps-lyra.tokenkoding.xyz
+          QUEUE_SECRET: ${{ secrets.QUEUE_SECRET }}
+          WORKER_ID: mac-absent-1
+        run: node src/worker.mjs
