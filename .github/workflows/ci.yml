@@ -25,7 +25,7 @@ jobs:
           hdiutil detach "$(dirname "$APP")" -quiet || true
           echo "ABSENT_APP=/tmp/AbsentMotion.app" >> "$GITHUB_ENV"
           RES=$(dirname "$(find /tmp/AbsentMotion.app -path '*effects/foreign.json' | head -1)")
-          RES=$(dirname "$RES")
+          RES=$(dirname "$(dirname "$RES")")
           echo "ABSENT_RES=$RES" >> "$GITHUB_ENV"
           echo "resources: $RES"
           find /tmp/AbsentMotion.app -name '*.jar' | head -3
