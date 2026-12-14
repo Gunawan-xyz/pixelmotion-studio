@@ -39,20 +39,30 @@ async function processJob(job) {
     const tgz = path.join(dir, 'preset.tgz'); fs.writeFileSync(tgz, buf);
     const preset = path.join(dir, 'preset'); fs.mkdirSync(preset, { recursive: true });
     await execFileP('tar', ['-xzf', tgz, '-C', preset]);
+    // Media files in the archive use hashed names; project.xml references
+    // the original names. project.json "files" maps original -> hashed path,
+    // so rename back to original names or the importer finds no media and
+    // exports a black video.
+    const proj = path.join(dir, 'proj'); fs.mkdirSync(proj, { recursive: true });
+    let mapping = [];
+    try { mapping = JSON.parse(fs.readFileSync(path.join(preset, 'project.json'), 'utf8')).files || []; } catch {}
+    const mapped = new Set();
+    for (const [orig, abs] of mapping) {
+      const src = path.join(preset, 'media', path.basename(String(abs)));
+      if (fs.existsSync(src)) { fs.copyFileSync(src, path.join(proj, path.basename(String(orig)))); mapped.add(path.basename(String(abs))); }
+      else console.log('media missing in archive', orig);
+    }
+    const walk2 = d => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk2(p); else if (e.name !== 'project.json' && !mapped.has(e.name)) fs.copyFileSync(p, path.join(proj, e.name)); } };
+    walk2(preset);
+    console.log('proj files', fs.readdirSync(proj));
     // Replace slot media files with user media by basename match.
     for (const [i, photo] of (job.photos || []).entries()) {
       const base = path.basename(String(photo.slotId || ''));
-      const candidates = [];
-      const walk = d => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else candidates.push(p); } };
-      walk(preset);
-      const target = candidates.find(p => path.basename(p) === base) || candidates.find(p => /\.(jpe?g|png|mp4|mov)$/i.test(p) && !/snap|audio/i.test(p));
+      const candidates = fs.readdirSync(proj).map(f => path.join(proj, f));
+      const target = candidates.find(p => path.basename(p) === base) || candidates.find(p => /\.(jpe?g|png)$/i.test(p));
       if (target) await download(photo.fileId, target);
       console.log('slot', i, base, '->', target ? path.basename(target) : 'none');
     }
-    // Build .amproj: project.xml at root plus media files flat.
-    const proj = path.join(dir, 'proj'); fs.mkdirSync(proj, { recursive: true });
-    const walk2 = d => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk2(p); else if (e.name !== 'project.json') fs.copyFileSync(p, path.join(proj, e.name)); } };
-    walk2(preset);
     const amproj = path.join(dir, 'input.amproj');
     await execFileP('zip', ['-qr', amproj, '.'], { cwd: proj });
     const res = Number(String(job.quality).split('-')[0]) || 720;
@@ -71,6 +81,14 @@ async function processJob(job) {
     const outFile = path.join(outDir, outs[0]);
     const probe = await execFileP('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height,nb_frames,r_frame_rate', '-of', 'json', outFile]).then(x => JSON.parse(x.stdout)).catch(() => ({}));
     const st = probe.streams?.[0] || {};
+    // Guard: never send a black/empty result as success.
+    for (const t of [1.5, Math.max(1.5, (job.durationMs || 3000) / 2000)]) {
+      const { stderr: ss } = await execFileP('ffmpeg', ['-v', 'info', '-ss', String(t), '-i', outFile, '-frames:v', '1', '-vf', 'signalstats,metadata=print:key=lavfi.signalstats.YAVG', '-f', 'null', '-']).catch(e => ({ stderr: e.stderr || '' }));
+      const m = String(ss).match(/YAVG=([0-9.]+)/);
+      console.log('frame luma at', t, m ? m[1] : 'unknown');
+      if (m && Number(m[1]) > 5) break;
+      if (t > 1.5) throw new Error('export result is black/empty');
+    }
     const renderSeconds = Math.round((Date.now() - started) / 1000);
     const form = new FormData();
     form.append('chat_id', String(job.chatId));
