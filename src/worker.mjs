@@ -77,7 +77,7 @@ function shiftSceneXml(xml, startMs, durationMs) {
         .replace(/endTime="-?\d+"/, `endTime="${oldEnd - startMs}"`);
       const inM = out.match(/inTime="(-?\d+)"/);
       if (inM) out = out.replace(/inTime="-?\d+"/, `inTime="${Number(inM[1]) + (startMs - oldStart)}"`);
-      else if (/fillVideo=|src=/.test(out)) out = out.replace(/>$/, ` inTime="${startMs - oldStart}">`);
+      else if (/fillVideo=|src=/.test(out)) out = out.replace(/\s*(\/?)>$/, ` inTime="${startMs - oldStart}"$1>`);
       if (!selfClose) clamp = { oldStart, oldEnd, depth: level + 1 };
       return out;
     }
