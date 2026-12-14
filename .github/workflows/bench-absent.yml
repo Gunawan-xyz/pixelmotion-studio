@@ -1,0 +1,42 @@
+name: Exporter bench
+on: workflow_dispatch
+jobs:
+  bench:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - uses: actions/setup-node@v4
+        with: { node-version: '24' }
+      - name: Prepare exporter and sample project
+        run: |
+          brew install ffmpeg zip >/dev/null 2>&1 || true
+          curl -fsSL -o /tmp/absent.dmg https://github.com/Comett1225/AbsentMotion/releases/download/v5.6.3/AbsentMotion-5.6.3-macos-arm64.dmg
+          hdiutil attach /tmp/absent.dmg -nobrowse -quiet
+          APP=$(ls -d /Volumes/*/AbsentMotion.app | head -1)
+          cp -R "$APP" /tmp/AbsentMotion.app
+          hdiutil detach "$(dirname "$APP")" -quiet || true
+          RES=$(dirname "$(find /tmp/AbsentMotion.app -path '*effects/foreign.json' | head -1)")
+          RES=$(dirname "$(dirname "$RES")")
+          echo "ABSENT_RES=$RES" >> "$GITHUB_ENV"
+          javac -cp "$(find /tmp/AbsentMotion.app -name '*.jar' | tr '\n' ':')" -d src src/Export.java
+          npm init -y >/dev/null
+          curl -fsSL https://am.zervida.my.id/downloads/am-render.tgz -o am-render.tgz
+          npm install ./am-render.tgz >/dev/null 2>&1 || true
+          node src/bench-prepare.mjs
+          ls -la bench.amproj
+      - name: Bench one vs two exporters
+        run: |
+          CP="src:$(find /tmp/AbsentMotion.app -name '*.jar' | tr '\n' ':')"
+          run_export() {
+            java -Dcompose.application.resources.dir="$ABSENT_RES" -cp "$CP" Export bench.amproj "$1" 720 30 > "$1.log" 2>&1
+          }
+          echo "== satu exporter =="
+          S=$(date +%s); run_export out1; E=$(date +%s); echo "SATU_DETIK=$((E-S))"; tail -3 out1.log
+          echo "== dua exporter bersamaan =="
+          S=$(date +%s); run_export out2a & P1=$!; run_export out2b & P2=$!; wait $P1; R1=$?; wait $P2; R2=$?; E=$(date +%s)
+          echo "DUA_DETIK=$((E-S)) rc=$R1,$R2"; tail -3 out2a.log; tail -3 out2b.log
+          ls -la out1 out2a out2b
+          sysctl -n hw.ncpu; sysctl -n hw.memsize
