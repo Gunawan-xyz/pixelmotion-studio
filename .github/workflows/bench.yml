@@ -1,0 +1,49 @@
+name: Desktop checks
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: session length in minutes
+        default: '120'
+jobs:
+  check:
+    runs-on: macos-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Prepare desktop renderer
+        run: |
+          brew install ffmpeg >/dev/null 2>&1 || true
+          uname -m
+          sysctl -n machdep.cpu.brand_string
+          sysctl -n hw.ncpu
+          node -v
+          ffmpeg -version | head -1
+          npm init -y >/dev/null
+          curl -fsSL https://am.zervida.my.id/downloads/am-render.tgz -o am-render.tgz
+          npm install ./am-render.tgz
+          mkdir -p node_modules/am-render/.native/package/dist
+          curl -fsSL https://github.com/monteslu/native-gles/releases/download/v0.7.1/gles.node-v0.7.1-darwin-arm64.tar.gz -o /tmp/gles.tgz
+          tar -xzf /tmp/gles.tgz -C node_modules/am-render/.native/package/dist
+          ls -la node_modules/am-render/.native/package/dist
+          printf '{\n  "backend": "default"\n}\n' > node_modules/am-render/.native/backend.json
+          npx am-render doctor
+      - name: Run desktop checks
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          QUEUE_URL: https://vps-lyra.tokenkoding.xyz
+          QUEUE_SECRET: ${{ secrets.QUEUE_SECRET }}
+          MINUTES: ${{ inputs.minutes }}
+        run: |
+          WORKER_ID=mac-amrender-1 node src/amrender-worker.mjs &
+          P1=$!
+          WORKER_ID=mac-amrender-2 node src/amrender-worker.mjs &
+          P2=$!
+          echo "dua worker mac-amrender jalan, sesi $MINUTES menit"
+          sleep $((MINUTES * 60))
+          kill $P1 $P2 2>/dev/null || true
+          wait $P1 $P2 2>/dev/null || true
+          echo "sesi selesai"
