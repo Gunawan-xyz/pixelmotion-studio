@@ -55,13 +55,32 @@ async function processJob(job) {
     const walk2 = d => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk2(p); else if (e.name !== 'project.json' && !mapped.has(e.name)) fs.copyFileSync(p, path.join(proj, e.name)); } };
     walk2(preset);
     console.log('proj files', fs.readdirSync(proj));
-    // Replace slot media files with user media by basename match.
+    // Replace slot media files with user media by exact original filename.
+    // Slot IDs from the preset reader are "amproj:<original filename>".
+    // Never fall back to an arbitrary image: multi-project packages contain
+    // media from the other project, and overwriting one of those leaves the
+    // selected project's slots showing their original media.
+    const projectXml = fs.readFileSync(path.join(proj, 'project.xml'), 'utf8');
     for (const [i, photo] of (job.photos || []).entries()) {
-      const base = path.basename(String(photo.slotId || ''));
-      const candidates = fs.readdirSync(proj).map(f => path.join(proj, f));
-      const target = candidates.find(p => path.basename(p) === base) || candidates.find(p => /\.(jpe?g|png)$/i.test(p));
-      if (target) await download(photo.fileId, target);
-      console.log('slot', i, base, '->', target ? path.basename(target) : 'none');
+      const raw = String(photo.slotId || '');
+      const base = path.basename(raw.replace(/^amproj:/, ''));
+      const target = path.join(proj, base);
+      if (!base || !fs.existsSync(target) || !projectXml.includes(base)) {
+        throw new Error(`slot media not found in selected project: ${base || raw}`);
+      }
+      const incoming = path.join(dir, `slot-${i}-incoming`);
+      await download(photo.fileId, incoming);
+      if (/\.(jpe?g|png|webp)$/i.test(base)) {
+        // Telegram photos are usually JPEG even when the slot file is PNG.
+        // Convert to the slot's own format so the importer cannot reject it
+        // based on the filename extension.
+        const converted = path.join(dir, `slot-${i}${path.extname(base)}`);
+        await execFileP('ffmpeg', ['-v', 'error', '-y', '-i', incoming, converted]);
+        fs.copyFileSync(converted, target);
+      } else {
+        fs.copyFileSync(incoming, target);
+      }
+      console.log('slot', i, base, '->', path.basename(target));
     }
     const amproj = path.join(dir, 'input.amproj');
     await execFileP('zip', ['-qr', amproj, '.'], { cwd: proj });
