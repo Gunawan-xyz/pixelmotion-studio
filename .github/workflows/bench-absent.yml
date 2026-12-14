@@ -25,6 +25,10 @@ jobs:
           npm init -y >/dev/null
           curl -fsSL https://am.zervida.my.id/downloads/am-render.tgz -o am-render.tgz
           npm install ./am-render.tgz >/dev/null 2>&1 || true
+          mkdir -p node_modules/am-render/.native/package/dist
+          curl -fsSL https://github.com/monteslu/native-gles/releases/download/v0.7.1/gles.node-v0.7.1-darwin-arm64.tar.gz -o /tmp/gles.tgz
+          tar -xzf /tmp/gles.tgz -C node_modules/am-render/.native/package/dist
+          printf '{\n  "backend": "default"\n}\n' > node_modules/am-render/.native/backend.json
           node src/bench-prepare.mjs
           ls -la bench.amproj
       - name: Bench one vs two exporters
