@@ -38,6 +38,34 @@ async function download(fileId, dest) {
   }
   throw lastErr;
 }
+
+// Potongan waktu: Exporter AbsentMotion tidak punya parameter rentang,
+// jadi waktu layer tingkat atas digeser -startMs dan totalTime scene
+// dipotong sepanjang potongan. Keyframe t ternormalisasi relatif layer,
+// jadi animasi tetap pas. Layer yang menyeberangi awal potongan mulai
+// negatif, mesin menghitung posisi media dan keyframe dari selisih itu.
+function shiftSceneXml(xml, startMs, durationMs) {
+  let depth = 0;
+  return xml.replace(/<\/?[a-zA-Z][^>]*?(\/?)>/g, (tag, selfClose) => {
+    const closing = tag.startsWith('</');
+    if (closing) { depth--; return tag; }
+    const level = depth;
+    if (!selfClose) depth++;
+    if (level === 0 && /^<scene[\s>]/.test(tag)) {
+      return tag.replace(/totalTime="-?\d+"/, `totalTime="${Math.max(1, durationMs - 1)}"`);
+    }
+    if (level !== 1) return tag;
+    let out = tag;
+    for (const attr of ['startTime', 'endTime']) {
+      out = out.replace(new RegExp(`${attr}="(-?\\d+)"`), (m, v) => `${attr}="${Number(v) - startMs}"`);
+    }
+    if (/^<bookmark[\s>]/.test(tag)) {
+      out = out.replace(/\bt="(-?\d+)"/, (m, v) => `t="${Number(v) - startMs}"`);
+    }
+    return out;
+  });
+}
+
 async function processJob(job) {
   const dir = path.resolve('data', job.id); fs.mkdirSync(dir, { recursive: true });
   const started = Date.now();
@@ -93,6 +121,11 @@ async function processJob(job) {
       }
       console.log('slot', i, base, '->', path.basename(target));
     }
+    if (job.chunkCount > 1 && job.durationMs) {
+      const xmlPath = path.join(proj, 'project.xml');
+      fs.writeFileSync(xmlPath, shiftSceneXml(fs.readFileSync(xmlPath, 'utf8'), job.startMs || 0, job.durationMs));
+      console.log('potongan', job.chunkIndex, 'startMs', job.startMs, 'durationMs', job.durationMs);
+    }
     const amproj = path.join(dir, 'input.amproj');
     await execFileP('zip', ['-qr', amproj, '.'], { cwd: proj });
     const res = Number(String(job.quality).split('-')[0]) || 720;
@@ -120,6 +153,14 @@ async function processJob(job) {
       if (t > 1.5) throw new Error('export result is black/empty');
     }
     const renderSeconds = Math.round((Date.now() - started) / 1000);
+    if (job.chunkCount > 1) {
+      if (!job.chunkUploadUrl) throw new Error('chunkUploadUrl missing');
+      const up = await fetch(job.chunkUploadUrl, { method: 'POST', headers: { 'content-type': 'video/mp4' }, body: fs.readFileSync(outFile), signal: AbortSignal.timeout(180_000) });
+      if (!up.ok) throw new Error('chunk upload HTTP ' + up.status);
+      await queue('POST', `/jobs/${job.id}/complete`, { workerId: WORKER_ID, result: { chunkIndex: job.chunkIndex, uploaded: true, width: st.width, height: st.height, frameCount: Number(st.nb_frames) || job.frameCount, renderSeconds, workerId: WORKER_ID } });
+      console.log('chunk done', job.chunkIndex, renderSeconds, 's');
+      return;
+    }
     const form = new FormData();
     form.append('chat_id', String(job.chatId));
     form.append('caption', `Selesai. ${st.width || res}x${st.height || ''}, render ${renderSeconds} detik di Worker Mac.`);
@@ -133,9 +174,17 @@ async function processJob(job) {
     await queue('POST', `/jobs/${job.id}/fail`, { workerId: WORKER_ID, error: err.message }).catch(() => {});
   } finally { clearInterval(hb); }
 }
-for (let i = 0; i < 12; i++) {
+const sessionMinutes = Number(process.env.SESSION_MINUTES || 0);
+const deadline = Date.now() + (sessionMinutes > 0 ? sessionMinutes * 60_000 : 120_000);
+console.log('worker siap', WORKER_ID, 'sesi menit', sessionMinutes || 'sekali');
+while (Date.now() < deadline) {
   const { job } = await queue('POST', '/claim', { workerId: WORKER_ID }).catch(() => ({ job: null }));
-  if (job) { await processJob(job); process.exit(0); }
+  if (job) {
+    console.log('claim job', job.id, 'potongan', job.chunkIndex, '/', job.chunkCount);
+    await processJob(job);
+    if (!sessionMinutes) process.exit(0);
+    continue;
+  }
   await sleep(10000);
 }
-console.log('no job, exit');
+console.log('sesi selesai', WORKER_ID);

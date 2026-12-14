@@ -1,0 +1,46 @@
+name: Exporter session
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: session length in minutes
+        default: '300'
+jobs:
+  check:
+    runs-on: macos-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Prepare exporter
+        run: |
+          brew install ffmpeg zip >/dev/null 2>&1 || true
+          curl -fsSL -o /tmp/absent.dmg https://github.com/Comett1225/AbsentMotion/releases/download/v5.6.3/AbsentMotion-5.6.3-macos-arm64.dmg
+          hdiutil attach /tmp/absent.dmg -nobrowse -quiet
+          APP=$(ls -d /Volumes/*/AbsentMotion.app | head -1)
+          cp -R "$APP" /tmp/AbsentMotion.app
+          hdiutil detach "$(dirname "$APP")" -quiet || true
+          echo "ABSENT_APP=/tmp/AbsentMotion.app" >> "$GITHUB_ENV"
+          RES=$(dirname "$(find /tmp/AbsentMotion.app -path '*effects/foreign.json' | head -1)")
+          RES=$(dirname "$(dirname "$RES")")
+          echo "ABSENT_RES=$RES" >> "$GITHUB_ENV"
+          echo "resources: $RES"
+          find /tmp/AbsentMotion.app -name '*.jar' | head -3
+          javac -cp "$(find /tmp/AbsentMotion.app -name '*.jar' | tr '\n' ':')" -d src src/Export.java && echo compiled
+      - name: Run exporter session
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          QUEUE_URL: https://vps-lyra.tokenkoding.xyz
+          QUEUE_SECRET: ${{ secrets.QUEUE_SECRET }}
+          SESSION_MINUTES: ${{ inputs.minutes }}
+        run: |
+          WORKER_ID=mac-absent-1 node src/worker.mjs &
+          P1=$!
+          WORKER_ID=mac-absent-2 node src/worker.mjs &
+          P2=$!
+          echo "dua worker mac-absent jalan, sesi $SESSION_MINUTES menit"
+          wait $P1 $P2
+          echo "sesi selesai"
