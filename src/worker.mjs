@@ -41,21 +41,46 @@ async function download(fileId, dest) {
 
 // Potongan waktu: Exporter AbsentMotion tidak punya parameter rentang,
 // jadi waktu layer tingkat atas digeser -startMs dan totalTime scene
-// dipotong sepanjang potongan. Keyframe t ternormalisasi relatif layer,
-// jadi animasi tetap pas. Layer yang menyeberangi awal potongan mulai
-// negatif, mesin menghitung posisi media dan keyframe dari selisih itu.
+// dipotong sepanjang potongan. Layer yang menyeberangi awal potongan
+// dijepit mulai 0, keyframe t ternormalisasi dihitung ulang dari waktu
+// absolutnya, dan inTime media digeser sejauh bagian yang terpotong,
+// supaya mesin tidak mengerjakan riwayat sebelum potongan.
 function shiftSceneXml(xml, startMs, durationMs) {
   let depth = 0;
+  let clamp = null;
   return xml.replace(/<\/?[a-zA-Z][^>]*?(\/?)>/g, (tag, selfClose) => {
     const closing = tag.startsWith('</');
-    if (closing) { depth--; return tag; }
+    if (closing) {
+      depth--;
+      if (clamp && depth < clamp.depth) clamp = null;
+      return tag;
+    }
     const level = depth;
     if (!selfClose) depth++;
     if (level === 0 && /^<scene[\s>]/.test(tag)) {
       return tag.replace(/totalTime="-?\d+"/, `totalTime="${Math.max(1, durationMs - 1)}"`);
     }
+    if (clamp && /^<kf[\s>]/.test(tag)) {
+      return tag.replace(/\bt="([0-9.]+)"/, (m, v) => {
+        const abs = clamp.oldStart + Number(v) * (clamp.oldEnd - clamp.oldStart);
+        const t = (abs - startMs) / Math.max(1, clamp.oldEnd - startMs);
+        return `t="${t.toFixed(6)}"`;
+      });
+    }
     if (level !== 1) return tag;
+    const st = tag.match(/startTime="(-?\d+)"/);
+    const en = tag.match(/endTime="(-?\d+)"/);
     let out = tag;
+    if (st && en && Number(st[1]) < startMs && Number(en[1]) > startMs) {
+      const oldStart = Number(st[1]), oldEnd = Number(en[1]);
+      out = out.replace(/startTime="-?\d+"/, 'startTime="0"')
+        .replace(/endTime="-?\d+"/, `endTime="${oldEnd - startMs}"`);
+      const inM = out.match(/inTime="(-?\d+)"/);
+      if (inM) out = out.replace(/inTime="-?\d+"/, `inTime="${Number(inM[1]) + (startMs - oldStart)}"`);
+      else if (/fillVideo=|src=/.test(out)) out = out.replace(/>$/, ` inTime="${startMs - oldStart}">`);
+      if (!selfClose) clamp = { oldStart, oldEnd, depth: level + 1 };
+      return out;
+    }
     for (const attr of ['startTime', 'endTime']) {
       out = out.replace(new RegExp(`${attr}="(-?\\d+)"`), (m, v) => `${attr}="${Number(v) - startMs}"`);
     }
