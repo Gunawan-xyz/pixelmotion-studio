@@ -22,10 +22,21 @@ async function tg(method, body) {
   const j = await r.json(); if (!j.ok) throw new Error(j.description); return j.result;
 }
 async function download(fileId, dest) {
-  const f = await tg('getFile', { file_id: fileId });
-  const r = await fetch(`https://api.telegram.org/file/bot${TOKEN}/${f.file_path}`);
-  if (!r.ok) throw new Error('download ' + r.status);
-  fs.writeFileSync(dest, Buffer.from(await r.arrayBuffer()));
+  let lastErr;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      const f = await tg('getFile', { file_id: fileId });
+      const r = await fetch(`https://api.telegram.org/file/bot${TOKEN}/${f.file_path}`);
+      if (!r.ok) throw new Error('download ' + r.status);
+      fs.writeFileSync(dest, Buffer.from(await r.arrayBuffer()));
+      return;
+    } catch (err) {
+      lastErr = err;
+      console.log('download retry', attempt + 1, err.message);
+      if (attempt < 3) await sleep(3000 * (attempt + 1));
+    }
+  }
+  throw lastErr;
 }
 async function processJob(job) {
   const dir = path.resolve('data', job.id); fs.mkdirSync(dir, { recursive: true });
