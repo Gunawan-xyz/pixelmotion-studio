@@ -201,8 +201,11 @@ async function processJob(job) {
 }
 const sessionMinutes = Number(process.env.SESSION_MINUTES || 0);
 const deadline = Date.now() + (sessionMinutes > 0 ? sessionMinutes * 60_000 : 120_000);
+// Berhenti mengambil job baru 10 menit sebelum sesi berakhir supaya
+// render terakhir tidak terpotong timeout workflow.
+const claimDeadline = sessionMinutes > 0 ? deadline - 10 * 60_000 : deadline;
 console.log('worker siap', WORKER_ID, 'sesi menit', sessionMinutes || 'sekali');
-while (Date.now() < deadline) {
+while (Date.now() < claimDeadline) {
   const { job } = await queue('POST', '/claim', { workerId: WORKER_ID }).catch(() => ({ job: null }));
   if (job) {
     console.log('claim job', job.id, 'potongan', job.chunkIndex, '/', job.chunkCount);

@@ -4,11 +4,20 @@ on:
     inputs:
       minutes:
         description: session length in minutes
-        default: '300'
+        default: '348'
+  schedule:
+    # 06.00, 11.50, dan 17.40 WITA (UTC+8). Tiap run dibatasi
+    # 350 menit sehingga siklus terakhir selesai 23.30 WITA.
+    - cron: '0 22 * * *'
+    - cron: '50 3 * * *'
+    - cron: '40 9 * * *'
+concurrency:
+  group: mac-absent-session
+  cancel-in-progress: false
 jobs:
   check:
     runs-on: macos-latest
-    timeout-minutes: 360
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -35,8 +44,25 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           QUEUE_URL: https://vps-lyra.tokenkoding.xyz
           QUEUE_SECRET: ${{ secrets.QUEUE_SECRET }}
-          SESSION_MINUTES: ${{ inputs.minutes }}
+          SESSION_MINUTES: ${{ inputs.minutes || '348' }}
         run: |
+          if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
+            SESSION_MINUTES=$(python3 - <<'PY'
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+          now = datetime.now(ZoneInfo('Asia/Makassar'))
+          minute = now.hour * 60 + now.minute
+          # Batas akhir tiga jendela: 11.50, 17.40, 23.30 WITA.
+          end = next((x for x in (710, 1060, 1410) if 360 <= minute < x), None)
+          print(0 if end is None else max(0, min(348, end - minute - 1)))
+          PY
+            )
+            if [ "$SESSION_MINUTES" -le 5 ]; then
+              echo "di luar jendela sesi Mac WITA, run dilewati"
+              exit 0
+            fi
+            export SESSION_MINUTES
+          fi
           WORKER_ID=mac-absent-1 node src/worker.mjs &
           P1=$!
           WORKER_ID=mac-absent-2 node src/worker.mjs &
